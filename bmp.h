@@ -1,9 +1,8 @@
 #ifndef BMP_H
 #define BMP_H
 
-#include <Arduino.h>
-#include <Wire.h>
-#include <SPI.h>
+#include "baremetal_wire.h"
+#include "baremetal_spi.h"
 
 #define BMP280_REG_CALIB_00 0x88
 #define BMP280_REG_CHIPID   0xD0
@@ -48,14 +47,17 @@ class CustomBMP {
     float pressure;
     BmpError lastError;
 
+    CustomBMP();
+
     bool beginI2C(uint8_t i2c_addr = 0x76, TwoWire *wire = &Wire);
-    bool beginSPI(uint8_t cs_pin, SPIClass *spi = &SPI);
+    bool beginSPI(GPIO_TypeDef* cs_port, uint16_t cs_pin, SPIClass *spi = &SPI);
     bool readData();
 
   private:
     BmpInterface iface;
     uint8_t address;
-    uint8_t csPin;
+    GPIO_TypeDef* csPort;
+    uint16_t csPin;
     TwoWire *wireObj;
     SPIClass *spiObj;
 

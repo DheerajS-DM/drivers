@@ -1,9 +1,8 @@
 #ifndef LIS2MDL_H
 #define LIS2MDL_H
 
-#include <Arduino.h>
-#include <Wire.h>
-#include <SPI.h>
+#include "baremetal_wire.h"
+#include "baremetal_spi.h"
 
 #define LIS2MDL_REG_WHO_AM_I 0x4F
 #define LIS2MDL_REG_CFG_A    0x60
@@ -28,14 +27,17 @@ public:
     float magX, magY, magZ;
     Lis2mdlError lastError;
 
+    CustomLIS2MDL();
+
     bool beginI2C(uint8_t i2c_addr = 0x1E, TwoWire *wire = &Wire);
-    bool beginSPI(uint8_t cs_pin, SPIClass *spi = &SPI);
+    bool beginSPI(GPIO_TypeDef* cs_port, uint16_t cs_pin, SPIClass *spi = &SPI);
     bool readData();
 
 private:
     Lis2mdlInterface iface;
     uint8_t address;
-    uint8_t csPin;
+    GPIO_TypeDef* csPort;
+    uint16_t csPin;
     TwoWire *wireObj;
     SPIClass *spiObj;
 

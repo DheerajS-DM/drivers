@@ -3,6 +3,7 @@
 #include <iostream>
 #include <map>
 #include <iomanip>
+#include <vector>
 
 #define HIGH 1
 #define LOW 0
@@ -19,57 +20,9 @@ public:
     void println(float val) { std::cout << val << std::endl; }
 };
 
-class TwoWire {
-public:
-    void begin() {}
-    void setClock(uint32_t clock) {}
-    void beginTransmission(uint8_t address) {
-        writingReg = false; // Reset state
-    }
-    
-    void write(uint8_t data) {
-        if (!writingReg) {
-            currentReg = data;
-            writingReg = true; // We received the register address
-        } else {
-            // Write to mock memory
-            memMap[currentReg++] = data;
-        }
-    }
-    
-    int endTransmission(bool stop = true) { 
-        return 0; // 0 = Success
-    }
-    
-    uint8_t requestFrom(uint8_t address, uint8_t quantity) {
-        bytesAvailable = quantity;
-        readIndex = 0;
-        return quantity;
-    }
-    
-    int available() {
-        return bytesAvailable - readIndex;
-    }
-    
-    uint8_t read() {
-        if (readIndex < bytesAvailable) {
-            uint8_t val = memMap[currentReg++];
-            readIndex++;
-            return val;
-        }
-        return 0;
-    }
+#define SIMULATION 1
+#include "../baremetal_wire.h"
 
-    uint8_t currentReg = 0;
-    bool writingReg = false;
-    int bytesAvailable = 0;
-    int readIndex = 0;
-    
-    // MOCK MEMORY MAP
-    std::map<uint8_t, uint8_t> memMap;
-};
-
-extern TwoWire Wire;
 extern SerialMock Serial;
 
 inline unsigned long millis() { return 1000; }

@@ -1,9 +1,8 @@
 #ifndef MPU_H
 #define MPU_H
 
-#include <Arduino.h>
-#include <Wire.h>
-#include <SPI.h>
+#include "baremetal_wire.h"
+#include "baremetal_spi.h"
 
 #define MPU6050_RA_XG_OFFS_TC       0x00
 #define MPU6050_RA_YG_OFFS_TC       0x01
@@ -60,8 +59,10 @@ class CustomMPU {
     
     MpuError lastError;
 
+    CustomMPU();
+
     bool beginI2C(uint8_t i2c_addr = 0x68, TwoWire *wire = &Wire);
-    bool beginSPI(uint8_t cs_pin, SPIClass *spi = &SPI);
+    bool beginSPI(GPIO_TypeDef* cs_port, uint16_t cs_pin, SPIClass *spi = &SPI);
     bool readData();
     void setGyroRange(uint8_t range);
     void setAccelRange(uint8_t range);
@@ -69,7 +70,8 @@ class CustomMPU {
   private:
     MpuInterface iface;
     uint8_t address;
-    uint8_t csPin;
+    GPIO_TypeDef* csPort;
+    uint16_t csPin;
     TwoWire *wireObj;
     SPIClass *spiObj;
 

@@ -1,9 +1,8 @@
 #ifndef MS5611_H
 #define MS5611_H
 
-#include <Arduino.h>
-#include <Wire.h>
-#include <SPI.h>
+#include "baremetal_wire.h"
+#include "baremetal_spi.h"
 
 #define MS5611_CMD_RESET      0x1E
 #define MS5611_CMD_ADC_READ   0x00
@@ -28,14 +27,17 @@ public:
     float pressure;
     Ms5611Error lastError;
 
+    CustomMS5611();
+
     bool beginI2C(uint8_t i2c_addr = 0x77, TwoWire *wire = &Wire);
-    bool beginSPI(uint8_t cs_pin, SPIClass *spi = &SPI);
+    bool beginSPI(GPIO_TypeDef* cs_port, uint16_t cs_pin, SPIClass *spi = &SPI);
     bool readData();
 
 private:
     Ms5611Interface iface;
     uint8_t address;
-    uint8_t csPin;
+    GPIO_TypeDef* csPort;
+    uint16_t csPin;
     TwoWire *wireObj;
     SPIClass *spiObj;
 

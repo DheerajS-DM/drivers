@@ -1,9 +1,8 @@
 #ifndef ISM330DHCX_H
 #define ISM330DHCX_H
 
-#include <Arduino.h>
-#include <Wire.h>
-#include <SPI.h>
+#include "baremetal_wire.h"
+#include "baremetal_spi.h"
 
 #define ISM330DHCX_WHO_AM_I 0x0F
 #define ISM330DHCX_CTRL1_XL 0x10
@@ -30,14 +29,17 @@ public:
     float gyroX, gyroY, gyroZ;
     Ism330dhcxError lastError;
 
+    CustomISM330DHCX();
+
     bool beginI2C(uint8_t i2c_addr = 0x6A, TwoWire *wire = &Wire);
-    bool beginSPI(uint8_t cs_pin, SPIClass *spi = &SPI);
+    bool beginSPI(GPIO_TypeDef* cs_port, uint16_t cs_pin, SPIClass *spi = &SPI);
     bool readData();
 
 private:
     Ism330dhcxInterface iface;
     uint8_t address;
-    uint8_t csPin;
+    GPIO_TypeDef* csPort;
+    uint16_t csPin;
     TwoWire *wireObj;
     SPIClass *spiObj;
 

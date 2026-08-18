@@ -1,20 +1,35 @@
 #include "bmp.h"
 
+CustomBMP::CustomBMP() :
+    temperature(0.0f), pressure(0.0f),
+    lastError(BMP_ERROR_NONE),
+    iface(BMP_IF_I2C), address(0x76),
+    csPort(NULL), csPin(0),
+    wireObj(NULL), spiObj(NULL),
+    t_fine(0) {
+    calib.dig_T1 = 0; calib.dig_T2 = 0; calib.dig_T3 = 0;
+    calib.dig_P1 = 0; calib.dig_P2 = 0; calib.dig_P3 = 0;
+    calib.dig_P4 = 0; calib.dig_P5 = 0; calib.dig_P6 = 0;
+    calib.dig_P7 = 0; calib.dig_P8 = 0; calib.dig_P9 = 0;
+}
+
 bool CustomBMP::writeRegister(uint8_t reg, uint8_t data) {
     if (iface == BMP_IF_I2C) {
+        if (!wireObj) return false;
         wireObj->beginTransmission(address);
-        wireObj->write(reg & ~0x80);
+        wireObj->write(reg); // Fixed: do not mask register on I2C
         wireObj->write(data);
         if (wireObj->endTransmission() != 0) {
             lastError = BMP_ERROR_I2C_NACK;
             return false;
         }
     } else {
-        spiObj->beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-        digitalWrite(csPin, LOW);
+        if (!spiObj) return false;
+        spiObj->beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0));
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_RESET);
         spiObj->transfer(reg & ~0x80);
         spiObj->transfer(data);
-        digitalWrite(csPin, HIGH);
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET);
         spiObj->endTransaction();
     }
     return true;
@@ -22,6 +37,7 @@ bool CustomBMP::writeRegister(uint8_t reg, uint8_t data) {
 
 uint8_t CustomBMP::readRegister(uint8_t reg) {
     if (iface == BMP_IF_I2C) {
+        if (!wireObj) return 0;
         wireObj->beginTransmission(address);
         wireObj->write(reg);
         if (wireObj->endTransmission(false) != 0) {
@@ -34,11 +50,12 @@ uint8_t CustomBMP::readRegister(uint8_t reg) {
         lastError = BMP_ERROR_READ_TIMEOUT; 
         return 0;
     } else {
-        spiObj->beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-        digitalWrite(csPin, LOW);
+        if (!spiObj) return 0;
+        spiObj->beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0));
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_RESET);
         spiObj->transfer(reg | 0x80);
         uint8_t val = spiObj->transfer(0x00);
-        digitalWrite(csPin, HIGH);
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET);
         spiObj->endTransaction();
         return val;
     }
@@ -46,6 +63,7 @@ uint8_t CustomBMP::readRegister(uint8_t reg) {
 
 uint16_t CustomBMP::read16_LE(uint8_t reg) {
     if (iface == BMP_IF_I2C) {
+        if (!wireObj) return 0;
         wireObj->beginTransmission(address);
         wireObj->write(reg);
         if (wireObj->endTransmission(false) != 0) {
@@ -61,14 +79,15 @@ uint16_t CustomBMP::read16_LE(uint8_t reg) {
         lastError = BMP_ERROR_READ_TIMEOUT;
         return 0;
     } else {
-        spiObj->beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-        digitalWrite(csPin, LOW);
-        spiObj->transfer(reg | 0x80);
-        uint8_t lsb = spiObj->transfer(0x00);
-        uint8_t msb = spiObj->transfer(0x00);
-        digitalWrite(csPin, HIGH);
+        if (!spiObj) return 0;
+        spiObj->beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0));
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_RESET);
+        alignas(32) uint8_t txBuf[3] = { (uint8_t)(reg | 0x80), 0x00, 0x00 };
+        alignas(32) uint8_t rxBuf[3] = {0};
+        spiObj->transfer(txBuf, rxBuf, 3);
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET);
         spiObj->endTransaction();
-        return ((uint16_t)msb << 8) | lsb;
+        return ((uint16_t)rxBuf[2] << 8) | rxBuf[1];
     }
 }
 
@@ -80,18 +99,36 @@ bool CustomBMP::beginI2C(uint8_t i2c_addr, TwoWire *wire) {
     return begin_common();
 }
 
-bool CustomBMP::beginSPI(uint8_t cs_pin, SPIClass *spi) {
+bool CustomBMP::beginSPI(GPIO_TypeDef* cs_port, uint16_t cs_pin, SPIClass *spi) {
     iface = BMP_IF_SPI;
+    csPort = cs_port;
     csPin = cs_pin;
     spiObj = spi;
     lastError = BMP_ERROR_NONE;
     
-    pinMode(csPin, OUTPUT);
-    digitalWrite(csPin, HIGH);
+    // Initialize SPI CS pin as Output Push-Pull and enable GPIO clock
+    if (csPort) {
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET); // Set latch first to avoid boot glitch (HW-04)
+        enableGPIOClock(csPort); // Enable GPIO Port Clock dynamically (HW-01)
+        
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+        GPIO_InitStruct.Pin = csPin;
+        GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+        GPIO_InitStruct.Pull = GPIO_NOPULL;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+        
+        HAL_GPIO_Init(csPort, &GPIO_InitStruct);
+    }
     return begin_common();
 }
 
 bool CustomBMP::begin_common() {
+    HAL_Delay(5); // BMP280 boot settling time (HW-07)
+    
+    // Perform Soft Reset (HW-08)
+    writeRegister(0xE0, 0xB6);
+    HAL_Delay(10); // Wait for device to reset
+    
     uint8_t chipId = readRegister(BMP280_REG_CHIPID);
     if (lastError != BMP_ERROR_NONE) return false;
     if (chipId != 0x58) {
@@ -126,6 +163,7 @@ bool CustomBMP::readData() {
     uint8_t p_msb, p_lsb, p_xlsb, t_msb, t_lsb, t_xlsb;
     
     if (iface == BMP_IF_I2C) {
+        if (!wireObj) return false;
         wireObj->beginTransmission(address);
         wireObj->write(BMP280_REG_PRESS_MSB);
         if (wireObj->endTransmission(false) != 0) {
@@ -146,17 +184,23 @@ bool CustomBMP::readData() {
         t_lsb = wireObj->read();
         t_xlsb = wireObj->read();
     } else {
-        spiObj->beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-        digitalWrite(csPin, LOW);
-        spiObj->transfer(BMP280_REG_PRESS_MSB | 0x80);
-        p_msb = spiObj->transfer(0x00);
-        p_lsb = spiObj->transfer(0x00);
-        p_xlsb = spiObj->transfer(0x00);
-        t_msb = spiObj->transfer(0x00);
-        t_lsb = spiObj->transfer(0x00);
-        t_xlsb = spiObj->transfer(0x00);
-        digitalWrite(csPin, HIGH);
+        if (!spiObj) return false;
+        spiObj->beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0));
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_RESET);
+        
+        alignas(32) uint8_t txBuf[7] = { (uint8_t)(BMP280_REG_PRESS_MSB | 0x80), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        alignas(32) uint8_t rxBuf[7] = {0};
+        spiObj->transfer(txBuf, rxBuf, 7);
+        
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET);
         spiObj->endTransaction();
+        
+        p_msb = rxBuf[1];
+        p_lsb = rxBuf[2];
+        p_xlsb = rxBuf[3];
+        t_msb = rxBuf[4];
+        t_lsb = rxBuf[5];
+        t_xlsb = rxBuf[6];
     }
     
     int32_t adc_P = (int32_t)(((uint32_t)p_msb << 12) | ((uint32_t)p_lsb << 4) | (p_xlsb >> 4));

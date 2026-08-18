@@ -1,7 +1,17 @@
 #include "ism330dhcx.h"
 
+CustomISM330DHCX::CustomISM330DHCX() :
+    accelX(0.0f), accelY(0.0f), accelZ(0.0f),
+    gyroX(0.0f), gyroY(0.0f), gyroZ(0.0f),
+    lastError(ISM330DHCX_ERROR_NONE),
+    iface(ISM330DHCX_IF_I2C), address(0x6A),
+    csPort(NULL), csPin(0),
+    wireObj(NULL), spiObj(NULL),
+    accScale(1.0f), gyroScale(1.0f) {}
+
 bool CustomISM330DHCX::writeRegister(uint8_t reg, uint8_t data) {
     if (iface == ISM330DHCX_IF_I2C) {
+        if (!wireObj) return false;
         wireObj->beginTransmission(address);
         wireObj->write(reg);
         wireObj->write(data);
@@ -10,11 +20,12 @@ bool CustomISM330DHCX::writeRegister(uint8_t reg, uint8_t data) {
             return false;
         }
     } else {
-        spiObj->beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-        digitalWrite(csPin, LOW);
+        if (!spiObj) return false;
+        spiObj->beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0));
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_RESET);
         spiObj->transfer(reg & ~0x80);
         spiObj->transfer(data);
-        digitalWrite(csPin, HIGH);
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET);
         spiObj->endTransaction();
     }
     return true;
@@ -22,6 +33,7 @@ bool CustomISM330DHCX::writeRegister(uint8_t reg, uint8_t data) {
 
 uint8_t CustomISM330DHCX::readRegister(uint8_t reg) {
     if (iface == ISM330DHCX_IF_I2C) {
+        if (!wireObj) return 0;
         wireObj->beginTransmission(address);
         wireObj->write(reg);
         if (wireObj->endTransmission(false) != 0) {
@@ -33,11 +45,12 @@ uint8_t CustomISM330DHCX::readRegister(uint8_t reg) {
         lastError = ISM330DHCX_ERROR_TIMEOUT;
         return 0;
     } else {
-        spiObj->beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-        digitalWrite(csPin, LOW);
+        if (!spiObj) return 0;
+        spiObj->beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0));
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_RESET);
         spiObj->transfer(reg | 0x80);
         uint8_t val = spiObj->transfer(0x00);
-        digitalWrite(csPin, HIGH);
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET);
         spiObj->endTransaction();
         return val;
     }
@@ -51,17 +64,36 @@ bool CustomISM330DHCX::beginI2C(uint8_t i2c_addr, TwoWire *wire) {
     return begin_common();
 }
 
-bool CustomISM330DHCX::beginSPI(uint8_t cs_pin, SPIClass *spi) {
+bool CustomISM330DHCX::beginSPI(GPIO_TypeDef* cs_port, uint16_t cs_pin, SPIClass *spi) {
     iface = ISM330DHCX_IF_SPI;
+    csPort = cs_port;
     csPin = cs_pin;
     spiObj = spi;
     lastError = ISM330DHCX_ERROR_NONE;
-    pinMode(csPin, OUTPUT);
-    digitalWrite(csPin, HIGH);
+    
+    // Initialize SPI CS GPIO
+    if (csPort) {
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET); // Set latch first to avoid boot glitch (HW-04)
+        enableGPIOClock(csPort); // Enable GPIO Port Clock dynamically (HW-01)
+        
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+        GPIO_InitStruct.Pin = csPin;
+        GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+        GPIO_InitStruct.Pull = GPIO_NOPULL;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+        
+        HAL_GPIO_Init(csPort, &GPIO_InitStruct);
+    }
     return begin_common();
 }
 
 bool CustomISM330DHCX::begin_common() {
+    HAL_Delay(35); // ISM330DHCX boot settling time (HW-07)
+    
+    // Perform Soft Reset (HW-08)
+    writeRegister(ISM330DHCX_CTRL3_C, 0x01);
+    HAL_Delay(10); // Wait for device to reset
+    
     uint8_t whoami = readRegister(ISM330DHCX_WHO_AM_I);
     if (lastError != ISM330DHCX_ERROR_NONE) return false;
 
@@ -71,14 +103,14 @@ bool CustomISM330DHCX::begin_common() {
     }
 
     // CTRL3_C: BDU=1, IF_INC=1
-    writeRegister(ISM330DHCX_CTRL3_C, 0x44);
+    if (!writeRegister(ISM330DHCX_CTRL3_C, 0x44)) return false;
 
     // Accel config (CTRL1_XL): 104Hz, 4g
-    writeRegister(ISM330DHCX_CTRL1_XL, 0x48);
+    if (!writeRegister(ISM330DHCX_CTRL1_XL, 0x48)) return false;
     accScale = 32768.0 / 4.0;
 
     // Gyro config (CTRL2_G): 104Hz, 2000dps
-    writeRegister(ISM330DHCX_CTRL2_G, 0x4C);
+    if (!writeRegister(ISM330DHCX_CTRL2_G, 0x4C)) return false;
     gyroScale = 32768.0 / 2000.0;
 
     return true;
@@ -89,6 +121,7 @@ bool CustomISM330DHCX::readData() {
     uint8_t buf[12];
 
     if (iface == ISM330DHCX_IF_I2C) {
+        if (!wireObj) return false;
         wireObj->beginTransmission(address);
         wireObj->write(ISM330DHCX_OUTX_L_G);
         if (wireObj->endTransmission(false) != 0) {
@@ -106,14 +139,20 @@ bool CustomISM330DHCX::readData() {
             buf[i] = wireObj->read();
         }
     } else {
-        spiObj->beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-        digitalWrite(csPin, LOW);
-        spiObj->transfer(ISM330DHCX_OUTX_L_G | 0x80);
-        for (int i = 0; i < 12; i++) {
-            buf[i] = spiObj->transfer(0x00);
-        }
-        digitalWrite(csPin, HIGH);
+        if (!spiObj) return false;
+        spiObj->beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0));
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_RESET);
+        
+        alignas(32) uint8_t txBuf[13] = { (uint8_t)(ISM330DHCX_OUTX_L_G | 0x80), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        alignas(32) uint8_t rxBuf[13] = {0};
+        spiObj->transfer(txBuf, rxBuf, 13);
+        
+        HAL_GPIO_WritePin(csPort, csPin, GPIO_PIN_SET);
         spiObj->endTransaction();
+        
+        for (int i = 0; i < 12; i++) {
+            buf[i] = rxBuf[i + 1];
+        }
     }
 
     int16_t gx = (int16_t)(((uint16_t)buf[1] << 8) | buf[0]);

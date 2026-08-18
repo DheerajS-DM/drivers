@@ -1,29 +1,29 @@
 #ifndef GPS_H
 #define GPS_H
 
-#include <Arduino.h>
-#include <Stream.h>
+#include "baremetal_uart.h"
 
 class CustomGPS {
 public:
-    float latitude;
-    float longitude;
-    float altitude;
+    double latitude;
+    double longitude;
+    double altitude;
+    double speedKnots;
+    double courseDegrees;
     uint8_t fixQuality;
     uint8_t satellites;
 
     CustomGPS();
 
-    void begin(Stream *streamObj);
-    bool readData();
+    void begin();
+    bool encode(char c);
 
 private:
-    Stream *stream;
     char buffer[120];
     uint8_t bufIdx;
 
     bool parseNMEA();
-    float parseDegrees(const char *term);
+    double parseDegrees(const char *term);
 };
 
 #endif
